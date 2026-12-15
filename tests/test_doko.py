@@ -1,0 +1,173 @@
+import concurrent.futures
+import http.client
+import json
+import sqlite3
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+from backend import engine as E
+from backend.server import create_server
+from backend.storage import OWNER
+from backend.translation import Translation, ApiError, NoRedirect
+
+
+def state():
+    fields = [{"key":"x","required":True,"type":"text"},
+              {"key":"choice","type":"multi","options":"Первый;Второй;Третий","default":"Первый;Второй"},
+              {"key":"company","type":"text","directory":"dir-supplier","column":"1","links":"tax=2;address=3"}]
+    body = "{{x}} / {{choice}} / {{company}}"
+    return dict(templates=[dict(id="t", title="Договор", published=True, version=1, fields=fields,
+                body=body, packages=[{"title":"Приложение","body":"{{x}}"}],
+                translations={"en":{"source":body,"text":"English {{x}} / {{choice}} / {{company}}"},
+                              "uz":{"source":body,"text":"Uzbek {{x}} / {{choice}} / {{company}}"},
+                              "ru":{"source":"old","text":"outdated"}})],
+                drafts=[{"id":"draft-1","answers":{"company":"ООО Демо"}}],
+                clauses=[],suppliers=[{"id":"m1","name":"ООО Демо","inn":"305000001"}],
+                users=[],folders=[],audit=[],notices=[])
+
+
+class EngineTests(unittest.TestCase):
+    def test_expression(self):
+        self.assertEqual(E.expression("IF(x>=100,ROUND(x*0.12,2),0)",{"x":1000}),120)
+    def test_nested(self):
+        self.assertEqual(E.render('{{#if a >= 1}}{{#if b == "x"}}OK{{else}}NO{{/if}}{{/if}}',[],{"a":2,"b":"x"}),"OK")
+        self.assertEqual(E.render("{{#if a &gt; 1}}yes{{/if}}",[],{"a":3}),"yes")
+    def test_repeat(self):
+        self.assertEqual(E.render("{{#each items}}{{index}}. {{item}}{{/each}}",[],{"items":["a","b"]}),"1. a\n2. b")
+    def test_conditional_required(self):
+        self.assertEqual(E.missing([{"key":"a","required":True,"visibleWhen":'flag == "yes"'}],{"flag":"no"}),[])
+    def test_morphology(self):
+        self.assertEqual(E.morphology("Иванов Иван Иванович","gen"),"Иванова Ивана Ивановича")
+    def test_form_fields(self):
+        f = state()["templates"][0]["fields"][1]
+        self.assertEqual(E.render("{{choice}}",[f],{}),"Первый, Второй")
+        self.assertEqual(E.render("{{choice}}",[f],{"choice":["Второй","Третий"]}),"Второй, Третий")
+        self.assertEqual(E.missing([{**f,"required":True}],{"choice":[]}),[{**f,"required":True}])
+        self.assertEqual(E.choice_type({"type":"text","options":"a;b"}),"select")
+        self.assertEqual(E.format_value("2026-12-14",{"type":"date"}),"14.12.2026")
+    def test_numeric_draft_formula(self):
+        fields = [{"key":"amount","type":"money"},{"key":"vat","type":"percent"},
+                  {"key":"tax","type":"formula","formula":"ROUND(amount*vat/100, 2)","numericFormula":True,"required":True},
+                  {"key":"total","type":"formula","formula":"amount+tax","numericFormula":True}]
+        self.assertEqual(E.computed(fields,{"amount":1000,"vat":12})["tax"],120)
+        self.assertEqual(E.computed(fields,{"amount":2000,"vat":12})["total"],2240)
+        self.assertEqual(E.computed(fields,{"amount":1000})["tax"],"")
+        self.assertEqual(E.computed(fields,{"amount":0,"vat":12})["tax"],0)
+        self.assertEqual(E.computed([*fields,{"key":"bad","type":"formula","formula":"amount/0","numericFormula":True}],{"amount":1000,"vat":12})["bad"],"")
+        self.assertEqual(E.computed([*fields,{"key":"bad","type":"formula","formula":'amount+"x"',"numericFormula":True}],{"amount":1000,"vat":12})["bad"],"")
+    def test_formula_and_limits(self):
+        fields=[{"key":"a","type":"number","min":1},{"key":"b","type":"formula","formula":"a*2"}]
+        self.assertEqual(E.render("{{b}}",fields,{"a":12}),"24")
+        self.assertEqual(E.missing(fields,{"a":0}),[fields[0]])
+
+
+class APITests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.db = Path(self.tmp.name)/"doko.sqlite"
+        self.start()
+    def start(self):
+        self.server = create_server(0,self.db)
+        self.thread = threading.Thread(target=self.server.serve_forever,daemon=True)
+        self.thread.start()
+    def stop(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join()
+    def tearDown(self):
+        self.stop()
+        self.tmp.cleanup()
+    def call(self, method, path, body=None, headers=None):
+        conn = http.client.HTTPConnection("127.0.0.1",self.server.server_address[1],timeout=5)
+        try:
+            h = {"Content-Type":"application/json", **(headers or {})}
+            raw = json.dumps(body,ensure_ascii=False).encode() if body is not None else None
+            conn.request(method,path,body=raw,headers=h)
+            response=conn.getresponse()
+            raw=response.read()
+            return response.status, json.loads(raw) if response.getheader("Content-Type","").startswith("application/json") else raw
+        finally:
+            conn.close()
+    def save(self):
+        self.assertEqual(self.call("PUT","/api/workspace",{"revision":0,"state":state()}),(200,{"revision":1}))
+    def test_identity_and_assets(self):
+        self.assertEqual(self.call("GET","/api/me"),(200,{"authenticated":True,"storage":"SQLite","id":"doko-loc"}))
+        self.assertEqual(self.call("GET","/")[0],200)
+        for filename in ("app.js","upgrade.js","i18n.js","engine.js","translation.js","style.css"):
+            self.assertEqual(self.call("GET","/"+filename)[0],200)
+        self.assertEqual(self.call("GET","/backend/server.py")[0],404)
+        self.assertEqual(self.call("GET","/data/doko.sqlite")[0],404)
+    def test_local_security(self):
+        self.assertEqual(self.call("GET","/api/workspace",headers={"Host":"example.org"})[0],403)
+        self.assertEqual(self.call("GET","/api/workspace",headers={"Origin":"https://example.org"})[0],403)
+        self.assertEqual(self.call("GET","/api/workspace",headers={"Sec-Fetch-Site":"cross-site"})[0],403)
+    def test_persistence_and_conflicts(self):
+        self.assertEqual(self.call("GET","/api/workspace"),(200,{"revision":0,"state":None}))
+        self.save()
+        self.assertEqual(self.call("PUT","/api/workspace",{"revision":0,"state":state()})[0],409)
+        self.stop()
+        self.start()
+        self.assertEqual(self.call("GET","/api/workspace"),(200,{"revision":1,"state":state()}))
+        with sqlite3.connect(self.db) as db:
+            self.assertEqual(db.execute("SELECT owner_id FROM doko_workspaces").fetchone()[0],OWNER)
+    def test_draft_clause_persistence(self):
+        workspace = state()
+        template_body = workspace["templates"][0]["body"]
+        workspace["clauses"] = [{"id":"c1","title":"Terms","text":"Reusable clause","status":"Стандартная","uses":1}]
+        workspace["drafts"][0].update({"body":template_body+"\n\nReusable clause","answers":{"x":"Reusable clause"}})
+        self.assertEqual(self.call("PUT","/api/workspace",{"revision":0,"state":workspace}),(200,{"revision":1}))
+        self.stop()
+        self.start()
+        status, data = self.call("GET","/api/workspace")
+        self.assertEqual(status,200)
+        self.assertEqual(data["state"]["clauses"][0]["uses"],1)
+        self.assertTrue(data["state"]["drafts"][0]["body"].endswith("Reusable clause"))
+        self.assertEqual(data["state"]["templates"][0]["body"],template_body)
+    def test_legacy_database(self):
+        self.stop()
+        old = state()
+        with sqlite3.connect(self.db) as db:
+            db.execute("INSERT INTO doko_workspaces VALUES (?,?,?,?)",
+                       ("doko-local-user",7,json.dumps(old),"2026-12-14"))
+        self.start()
+        self.assertEqual(self.call("GET","/api/workspace"),(200,{"revision":7,"state":old}))
+    def test_concurrent_revision(self):
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            results=list(pool.map(lambda n:self.call("PUT","/api/workspace",{"revision":0,"state":state()})[0],range(2)))
+        self.assertEqual(sorted(results),[200,409])
+    def test_generate_document_package_and_translations(self):
+        self.save()
+        status,b=self.call("POST","/api/generate",{"templateId":"t","answers":{"x":"ABC","company":"ООО Демо"}})
+        self.assertEqual(status,200)
+        self.assertEqual(b["document"],"ABC / Первый, Второй / ООО Демо\n\nEN\nEnglish ABC / Первый, Второй / ООО Демо\n\nUZ\nUzbek ABC / Первый, Второй / ООО Демо")
+        self.assertEqual(b["package"],[{"title":"Приложение","document":"ABC"}])
+        self.assertEqual(self.call("POST","/api/generate",{"templateId":"t","answers":{}})[1]["fields"],["x"])
+        self.assertEqual(self.call("POST","/api/generate",{"templateId":"unknown","answers":{}})[0],404)
+    def test_invalid_input(self):
+        self.assertEqual(self.call("PUT","/api/workspace",{"revision":0,"state":{}})[0],400)
+        self.assertEqual(self.call("PUT","/api/workspace",{"revision":True,"state":state()})[0],400)
+        self.assertEqual(self.call("POST","/api/generate",[])[0],400)
+        self.assertEqual(self.call("GET","/api/no-such-endpoint")[0],404)
+    def test_translation_http(self):
+        self.assertEqual(self.call("GET","/api/translation/status"),(200,{"configured":False}))
+        b={"source":"A {{name}}","from":"en","target":"ru"}
+        self.assertEqual(self.call("POST","/api/translate",b)[0],503)
+        self.server.translation=Translation("https://translation.example.test/api","demo")
+        with patch.object(self.server.translation,"request",return_value={"text":"Б {{name}}"}):
+            self.assertEqual(self.call("POST","/api/translate",b),(200,{"text":"Б {{name}}"}))
+        with patch.object(self.server.translation,"request",return_value={"text":"Б {{wrong}}"}):
+            self.assertEqual(self.call("POST","/api/translate",b)[0],422)
+    def test_translation_contract(self):
+        t=Translation("https://example.test/api","token")
+        with patch.object(t,"request",return_value={"text":"B {{x}} {{y}}"}) as request:
+            self.assertEqual(t.translate({"source":"A {{x}} {{y}}","from":"ru","target":"en"}),{"text":"B {{x}} {{y}}"})
+            self.assertEqual(request.call_args.args[0]["markers"],["{{x}}","{{y}}"])
+        self.assertFalse(Translation("http://example.test","token").configured)
+        self.assertFalse(Translation("https://user:pass@example.test","token").configured)
+        self.assertIsNone(NoRedirect().redirect_request(None,None,302,"",{},"https://elsewhere.test"))
+
+
+if __name__=="__main__":
+    unittest.main()
