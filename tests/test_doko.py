@@ -36,6 +36,13 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(E.render("{{#if a &gt; 1}}yes{{/if}}",[],{"a":3}),"yes")
     def test_repeat(self):
         self.assertEqual(E.render("{{#each items}}{{index}}. {{item}}{{/each}}",[],{"items":["a","b"]}),"1. a\n2. b")
+    def test_service_lines(self):
+        fields=[{"type":"repeat","key":"items"}]
+        for items in [" Монтаж\r\n\r\nСвязь\nСервис ", ["Монтаж","", "Связь","Сервис"], "Монтаж;Связь;Сервис"]:
+            answers={"items":items}
+            self.assertEqual(E.render("{{items}}",fields,answers),"Монтаж\nСвязь\nСервис")
+            self.assertEqual(E.render("{{#each items}}— {{item}}{{/each}}",fields,answers),"— Монтаж\n— Связь\n— Сервис")
+
     def test_conditional_required(self):
         self.assertEqual(E.missing([{"key":"a","required":True,"visibleWhen":'flag == "yes"'}],{"flag":"no"}),[])
     def test_morphology(self):

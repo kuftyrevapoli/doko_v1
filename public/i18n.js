@@ -3,6 +3,9 @@
 const LANGS={ru:'Русский',en:'English',uz:'O‘zbekcha'};
 let language=localStorage.getItem('doko-ui-language')||'ru';if(!LANGS[language])language='ru';
 const rows=`
+Запросить доступ в IDM|Request access in IDM|IDM orqali ruxsat so‘rash
+Выйти из Doko|Sign out of Doko|Doko tizimidan chiqish
+Вход через ADFS. Заявки на права оформляются в IDM. Роли в этом разделе используются только для демонстрации.|Sign in through ADFS and request access in IDM. Roles in this section are for demonstration only.|ADFS orqali kiring va IDM orqali ruxsat so‘rang. Bu bo‘limdagi rollar faqat namoyish uchun.
 Вычисляемое поле|Calculated field|Hisoblanadigan maydon
 ＋ Вычисляемое поле|＋ Calculated field|＋ Hisoblanadigan maydon
 Добавить вычисляемое поле|Add calculated field|Hisoblanadigan maydon qo‘shish

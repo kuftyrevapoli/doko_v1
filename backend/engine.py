@@ -414,11 +414,18 @@ def words(value):
         " целых " + integer_words(fraction) + " сотых" if fraction else "")
 
 
+def list_rows(value):
+    rows = value if isinstance(value, list) else re.split(r"\r\n?|\n|;", text(value))
+    return [item for item in rows if item is not None and text(item).strip()]
+
+
 def format_value(value, field=None):
     f = field or {}
     if not present(value):
         return ""
-    if isinstance(value, list):
+    if f.get("type") == "repeat":
+        result = "\n".join(text(x).strip() for x in list_rows(value))
+    elif isinstance(value, list):
         result = ", ".join(text(x) for x in value)
     elif f.get("type") == "date" and re.fullmatch(r"\d{4}-\d\d-\d\d", text(value)):
         result = ".".join(reversed(text(value).split("-")))
@@ -507,7 +514,7 @@ def render(body, fields, answers, values=None):
                 result.append(nodes(n[2] if condition(data,v) else n[3],v))
             elif kind == "each":
                 x = v.get(data)
-                arr = x if isinstance(x,list) else [a for a in re.split(r"\n|;",text(x)) if a.strip()]
+                arr = list_rows(x)
                 parts = []
                 for i,item in enumerate(arr[:200],1):
                     expanded = dict(v)

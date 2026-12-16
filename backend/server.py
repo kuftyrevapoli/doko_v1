@@ -1,11 +1,12 @@
-"""Loopback-only development/local server for the unchanged Doko frontend."""
+"""Loopback-only development/local server for the Doko frontend."""
 import json
 import logging
 import sqlite3
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 from pathlib import Path
-from .storage import MAX, WorkspaceStore, dumps, valid_state
+from .access import Access
+from .storage import OWNER, MAX, WorkspaceStore, dumps, valid_state
 from .translation import ApiError, Translation
 from .engine import EngineError, missing, render
 
@@ -56,7 +57,7 @@ class DokoServer(ThreadingHTTPServer):
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "Doko/2.5.5"
+    server_version = "Doko/2.5.6"
     sys_version = ""
 
     def setup(self):
@@ -73,7 +74,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-cache" if asset else "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Referrer-Policy", "same-origin")
+        self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Content-Security-Policy", CSP)
         self.end_headers()
         if self.command != "HEAD":
@@ -112,13 +113,19 @@ class Handler(BaseHTTPRequestHandler):
         return data
 
     def dispatch(self):
-        if not self.allowed():
+        login_return = (self.server.access.enabled and self.command=="GET"
+                        and urlsplit(self.path).path in ("/auth/callback","/","/index.html")
+                        and self.headers.get_all("Host")==[self.server.authority])
+        if not self.allowed() and not login_return:
             raise ApiError(403, "Доступ разрешён только с локального адреса")
         parsed = urlsplit(self.path)
         if parsed.scheme or parsed.netloc or not self.path.startswith("/"):
             raise ApiError(400, "Некорректный адрес")
         path = parsed.path
         method = self.command
+        self.owner = OWNER
+        if self.server.access.enabled and not self.server.access.check(self, parsed):
+            return
         if not path.startswith("/api/"):
             if method not in ("GET", "HEAD"):
                 raise ApiError(405, "Метод не поддерживается")
@@ -128,28 +135,33 @@ class Handler(BaseHTTPRequestHandler):
             asset = self.server.public / path[1:]
             if not asset.is_file() or asset.is_symlink():
                 raise ApiError(404, "Не найдено")
-            self.reply(200, asset.read_bytes(), TYPES[path], asset=True)
+            content = asset.read_bytes()
+            if self.server.access.enabled and path == "/index.html":
+                from html import escape
+                meta = '<meta name="doko-owner" content="' + self.owner + '"><meta name="doko-idm" content="' + escape(self.server.access.idm) + '">'
+                content = content.replace(b"<head>",b"<head>"+meta.encode(),1)
+            self.reply(200, content, TYPES[path], asset=not self.server.access.enabled)
             return
         store = self.server.store
         translation = self.server.translation
         if (path, method) == ("/api/me", "GET"):
-            self.json(200, {"authenticated": True, "storage": "SQLite", "id": "doko-loc"})
+            self.json(200, {"authenticated": True, "storage": "SQLite", "id": self.owner if self.server.access.enabled else "doko-loc"})
         elif (path, method) == ("/api/workspace", "GET"):
-            self.json(200, store.read())
+            self.json(200, store.read(self.owner))
         elif (path, method) == ("/api/workspace", "PUT"):
             b = self.payload()
             revision, state = b.get("revision"), b.get("state")
             if type(revision) is not int or revision < 0 or not valid_state(state):
                 raise ApiError(400, "Неверные данные рабочего пространства")
             try:
-                ok, current = store.write(revision, state)
+                ok, current = store.write(revision, state, self.owner)
             except OverflowError:
                 raise ApiError(413, "Превышен лимит рабочего пространства") from None
             if not ok:
                 raise ApiError(409, "Данные изменились в другом сеансе", revision=current)
             self.json(200, {"revision": current})
         elif (path, method) == ("/api/generate", "POST"):
-            self.json(200, generate(store.read()["state"], self.payload()))
+            self.json(200, generate(store.read(self.owner)["state"], self.payload()))
         elif (path, method) == ("/api/translation/status", "GET"):
             self.json(200, {"configured": translation.configured})
         elif (path, method) == ("/api/translate", "POST"):
@@ -180,6 +192,11 @@ def create_server(port=4173, db_path=None, config=None):
     server = DokoServer(("127.0.0.1", port), Handler)
     server.authority = f"127.0.0.1:{server.server_address[1]}"
     server.origin = "http://" + server.authority
+    try:
+        server.access = Access(config, server.origin)
+    except Exception:
+        server.server_close()
+        raise
     server.public = ROOT / "public"
     server.store = store
     server.translation = Translation(config.get("DOKO_TRANSLATION_URL", ""), config.get("DOKO_TRANSLATION_TOKEN", ""))
