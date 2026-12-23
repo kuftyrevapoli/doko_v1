@@ -1,15 +1,14 @@
 import importlib.util
 import json
-import tempfile
 import time
 import unittest
-from pathlib import Path
 from http.client import HTTPConnection
 from threading import Thread
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 from backend.server import create_server
 from backend.access import Access
+from pg_helpers import temporary_dsn
 
 CFG = dict(DOKO_AUTH_MODE='adfs', DOKO_ADFS_BASE='https://login.example.org/adfs',
            DOKO_ADFS_ISSUER='https://login.example.org/adfs', DOKO_ADFS_CLIENT_ID='test',
@@ -31,9 +30,7 @@ class LoginTest(unittest.TestCase):
         cls.key = generate_private_key(public_exponent=65537,key_size=2048)
 
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.s = create_server(0, Path(tmp.name)/'db', CFG)
+        self.s = create_server(0, temporary_dsn(self), CFG)
         Thread(target=self.s.serve_forever, args=(0.03,),daemon=True).start()
         self.addCleanup(self.s.server_close)
         self.addCleanup(self.s.shutdown)
@@ -88,4 +85,5 @@ class LoginTest(unittest.TestCase):
         self.assertEqual(self.call('/auth/logout',sid,'POST')[0],303)
         self.assertEqual(self.call('/api/workspace',sid)[0],401)
         self.assertEqual(self.login(groups=[])[0],403)
+
 

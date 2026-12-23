@@ -1,12 +1,12 @@
 """Loopback-only development/local server for the Doko frontend."""
 import json
 import logging
-import sqlite3
+import psycopg
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 from pathlib import Path
 from .access import Access
-from .storage import OWNER, MAX, WorkspaceStore, dumps, valid_state
+from .storage import OWNER, MAX, MAX_REVISION, WorkspaceStore, dumps, valid_state
 from .translation import ApiError, Translation
 from .engine import EngineError, missing, render
 
@@ -57,7 +57,7 @@ class DokoServer(ThreadingHTTPServer):
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "Doko/2.5.6"
+    server_version = "Doko/2.5.7"
     sys_version = ""
 
     def setup(self):
@@ -145,13 +145,13 @@ class Handler(BaseHTTPRequestHandler):
         store = self.server.store
         translation = self.server.translation
         if (path, method) == ("/api/me", "GET"):
-            self.json(200, {"authenticated": True, "storage": "SQLite", "id": self.owner if self.server.access.enabled else "doko-loc"})
+            self.json(200, {"authenticated": True, "storage": "PostgreSQL", "id": self.owner if self.server.access.enabled else "doko-loc"})
         elif (path, method) == ("/api/workspace", "GET"):
             self.json(200, store.read(self.owner))
         elif (path, method) == ("/api/workspace", "PUT"):
             b = self.payload()
             revision, state = b.get("revision"), b.get("state")
-            if type(revision) is not int or revision < 0 or not valid_state(state):
+            if type(revision) is not int or not 0 <= revision < MAX_REVISION or not valid_state(state):
                 raise ApiError(400, "Неверные данные рабочего пространства")
             try:
                 ok, current = store.write(revision, state, self.owner)
@@ -177,7 +177,12 @@ class Handler(BaseHTTPRequestHandler):
                 self.dispatch()
             except ApiError as e:
                 self.json(e.status, e.payload)
-            except (sqlite3.Error, OSError, ValueError, RecursionError):
+            except (psycopg.OperationalError, psycopg.InterfaceError, psycopg.errors.QueryCanceled, psycopg.errors.LockNotAvailable):
+                logging.error("Doko PostgreSQL unavailable")
+                self.json(503, {"error": "Хранилище временно недоступно; повторите попытку позже"})
+            except (psycopg.DataError, psycopg.IntegrityError):
+                self.json(400, {"error": "Данные не поддерживаются хранилищем"})
+            except (psycopg.Error, OSError, ValueError, RecursionError):
                 logging.error("Doko server or storage error")
                 self.json(500, {"error": "Ошибка серверного хранилища"})
         except (BrokenPipeError, ConnectionResetError, TimeoutError):
@@ -186,9 +191,9 @@ class Handler(BaseHTTPRequestHandler):
     do_GET = do_HEAD = do_POST = do_PUT = do_DELETE = do_PATCH = do_OPTIONS = handle_request
 
 
-def create_server(port=4173, db_path=None, config=None):
+def create_server(port=4173, database_url=None, config=None):
     config = config or {}
-    store = WorkspaceStore(db_path or ROOT / "data" / "doko.sqlite")
+    store = WorkspaceStore(database_url or config.get("DOKO_DATABASE_URL"))
     server = DokoServer(("127.0.0.1", port), Handler)
     server.authority = f"127.0.0.1:{server.server_address[1]}"
     server.origin = "http://" + server.authority
@@ -201,3 +206,4 @@ def create_server(port=4173, db_path=None, config=None):
     server.store = store
     server.translation = Translation(config.get("DOKO_TRANSLATION_URL", ""), config.get("DOKO_TRANSLATION_TOKEN", ""))
     return server
+

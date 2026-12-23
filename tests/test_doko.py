@@ -5,11 +5,14 @@ import sqlite3
 import tempfile
 import threading
 import unittest
+import psycopg
 from pathlib import Path
 from unittest.mock import patch
 from backend import engine as E
 from backend.server import create_server
-from backend.storage import OWNER
+from backend.storage import OWNER, WorkspaceStore
+from backend.migrate import migrate
+from pg_helpers import temporary_dsn
 from backend.translation import Translation, ApiError, NoRedirect
 
 
@@ -72,11 +75,10 @@ class EngineTests(unittest.TestCase):
 
 class APITests(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.db = Path(self.tmp.name)/"doko.sqlite"
+        self.dsn = temporary_dsn(self)
         self.start()
     def start(self):
-        self.server = create_server(0,self.db)
+        self.server = create_server(0,self.dsn)
         self.thread = threading.Thread(target=self.server.serve_forever,daemon=True)
         self.thread.start()
     def stop(self):
@@ -85,7 +87,6 @@ class APITests(unittest.TestCase):
         self.thread.join()
     def tearDown(self):
         self.stop()
-        self.tmp.cleanup()
     def call(self, method, path, body=None, headers=None):
         conn = http.client.HTTPConnection("127.0.0.1",self.server.server_address[1],timeout=5)
         try:
@@ -100,7 +101,7 @@ class APITests(unittest.TestCase):
     def save(self):
         self.assertEqual(self.call("PUT","/api/workspace",{"revision":0,"state":state()}),(200,{"revision":1}))
     def test_identity_and_assets(self):
-        self.assertEqual(self.call("GET","/api/me"),(200,{"authenticated":True,"storage":"SQLite","id":"doko-loc"}))
+        self.assertEqual(self.call("GET","/api/me"),(200,{"authenticated":True,"storage":"PostgreSQL","id":"doko-loc"}))
         self.assertEqual(self.call("GET","/")[0],200)
         for filename in ("app.js","upgrade.js","i18n.js","engine.js","translation.js","style.css"):
             self.assertEqual(self.call("GET","/"+filename)[0],200)
@@ -117,7 +118,7 @@ class APITests(unittest.TestCase):
         self.stop()
         self.start()
         self.assertEqual(self.call("GET","/api/workspace"),(200,{"revision":1,"state":state()}))
-        with sqlite3.connect(self.db) as db:
+        with psycopg.connect(self.dsn) as db:
             self.assertEqual(db.execute("SELECT owner_id FROM doko_workspaces").fetchone()[0],OWNER)
     def test_draft_clause_persistence(self):
         workspace = state()
@@ -132,18 +133,28 @@ class APITests(unittest.TestCase):
         self.assertEqual(data["state"]["clauses"][0]["uses"],1)
         self.assertTrue(data["state"]["drafts"][0]["body"].endswith("Reusable clause"))
         self.assertEqual(data["state"]["templates"][0]["body"],template_body)
-    def test_legacy_database(self):
-        self.stop()
-        old = state()
-        with sqlite3.connect(self.db) as db:
-            db.execute("INSERT INTO doko_workspaces VALUES (?,?,?,?)",
-                       ("doko-local-user",7,json.dumps(old),"2026-12-14"))
-        self.start()
-        self.assertEqual(self.call("GET","/api/workspace"),(200,{"revision":7,"state":old}))
+    def test_database_unavailable(self):
+        with patch.object(self.server.store, "read", side_effect=psycopg.OperationalError("secret")):
+            status, body = self.call("GET", "/api/workspace")
+        self.assertEqual(status,503)
+        self.assertNotIn("secret", json.dumps(body))
+        self.assertEqual(self.call("GET", "/api/workspace"),(200,{"revision":0,"state":None}))
+
+    def test_owner_isolation(self):
+        store = self.server.store
+        self.assertEqual(store.write(0,state(),"another-owner"),(True,1))
+        self.assertEqual(store.read()["state"],None)
+        self.save()
+        self.assertEqual(store.read("another-owner")["revision"],1)
+
     def test_concurrent_revision(self):
         with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
             results=list(pool.map(lambda n:self.call("PUT","/api/workspace",{"revision":0,"state":state()})[0],range(2)))
         self.assertEqual(sorted(results),[200,409])
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            results=list(pool.map(lambda n:self.call("PUT","/api/workspace",{"revision":1,"state":state()})[0],range(2)))
+        self.assertEqual(sorted(results),[200,409])
+        self.assertEqual(self.call("GET","/api/workspace")[1]["revision"],2)
     def test_generate_document_package_and_translations(self):
         self.save()
         status,b=self.call("POST","/api/generate",{"templateId":"t","answers":{"x":"ABC","company":"ООО Демо"}})
@@ -157,6 +168,7 @@ class APITests(unittest.TestCase):
         self.assertEqual(self.call("PUT","/api/workspace",{"revision":True,"state":state()})[0],400)
         self.assertEqual(self.call("POST","/api/generate",[])[0],400)
         self.assertEqual(self.call("GET","/api/no-such-endpoint")[0],404)
+        self.assertEqual(self.call("PUT","/api/workspace",{"revision":2**63,"state":state()})[0],400)
     def test_translation_http(self):
         self.assertEqual(self.call("GET","/api/translation/status"),(200,{"configured":False}))
         b={"source":"A {{name}}","from":"en","target":"ru"}
@@ -176,5 +188,64 @@ class APITests(unittest.TestCase):
         self.assertIsNone(NoRedirect().redirect_request(None,None,302,"",{},"https://elsewhere.test"))
 
 
+class StorageConfigTests(unittest.TestCase):
+    def test_postgres_required(self):
+        with self.assertRaisesRegex(ValueError, "DOKO_DATABASE_URL"):
+            WorkspaceStore(None)
+
+    def test_no_silent_sqlite_fallback(self):
+        with patch("backend.storage.psycopg.connect", side_effect=psycopg.OperationalError("unavailable")):
+            with self.assertRaises(psycopg.OperationalError):
+                create_server(0,"postgresql://localhost/test")
+
+
+class MigrationTests(unittest.TestCase):
+    def setUp(self):
+        self.store = WorkspaceStore(temporary_dsn(self))
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.source = Path(tmp.name)/"legacy.sqlite"
+
+    def source_db(self, rows):
+        with sqlite3.connect(self.source) as db:
+            db.execute("CREATE TABLE doko_workspaces (owner_id TEXT PRIMARY KEY, revision INTEGER, state TEXT, updated_at TEXT)")
+            db.executemany("INSERT INTO doko_workspaces VALUES (?,?,?,?)", [
+                (owner,revision,json.dumps(value,ensure_ascii=False),"2026-12-14T10:00:00+00:00")
+                for owner,revision,value in rows
+            ])
+
+    def test_migration_and_repeat(self):
+        second = state()
+        second["drafts"].append({"id":"another","body":"O‘zbek"})
+        self.source_db([(OWNER,7,state()),("adfs-owner",3,second)])
+        original = self.source.read_bytes()
+        self.assertEqual(migrate(self.source,self.store),(2,0))
+        self.assertEqual(self.store.read(),{"revision":7,"state":state()})
+        self.assertEqual(self.store.read("adfs-owner"),{"revision":3,"state":second})
+        self.assertEqual(migrate(self.source,self.store),(0,2))
+        self.assertEqual(self.source.read_bytes(),original)
+        self.assertEqual(self.store.write(7,state()),(True,8))
+
+    def test_conflict_rolls_back(self):
+        self.source_db([("a-new",1,state()),("z-conflict",9,state())])
+        self.store.write(0,state(),"z-conflict")
+        with self.assertRaises(ValueError):
+            migrate(self.source,self.store)
+        self.assertEqual(self.store.read("a-new"),{"revision":0,"state":None})
+        self.assertEqual(self.store.read("z-conflict")["revision"],1)
+
+    def test_invalid_source_rolls_back(self):
+        self.source_db([("a-new",1,state()),("z-invalid",1,{})])
+        with self.assertRaises(ValueError):
+            migrate(self.source,self.store)
+        self.assertIsNone(self.store.read("a-new")["state"])
+
+    def test_missing_source_no_file_created(self):
+        with self.assertRaises(FileNotFoundError):
+            migrate(self.source,self.store)
+        self.assertFalse(self.source.exists())
+
+
 if __name__=="__main__":
     unittest.main()
+

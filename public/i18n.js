@@ -90,7 +90,7 @@ AI-помощник|AI assistant|AI yordamchisi
 Doko · рабочее пространство|Doko · workspace|Doko · ish maydoni
 Только тестовые данные.|Test data only.|Faqat sinov ma’lumotlari.
 Проверка серверного хранилища…|Checking server storage…|Server xotirasi tekshirilmoqda…
-Локальный сервер SQLite · рабочее пространство|Local SQLite server · workspace|Mahalliy SQLite serveri · ish maydoni
+Локальный сервер PostgreSQL · рабочее пространство|Local PostgreSQL server · workspace|Mahalliy PostgreSQL serveri · ish maydoni
 Синхронизация…|Synchronizing…|Sinxronlanmoqda…
 Офлайн · сохранено в браузере|Offline · saved in browser|Oflayn · brauzerda saqlandi
 Локальный режим · сервер недоступен|Local mode · server unavailable|Mahalliy rejim · server mavjud emas
@@ -561,3 +561,4 @@ function mount(){let top=document.querySelector('.top-actions');if(top&&!documen
 document.addEventListener('change',e=>{if(e.target.id==='dokoLanguage'){language=e.target.value;localStorage.setItem('doko-ui-language',language);render();mount()}});
 let queued=false;const observer=new MutationObserver(()=>{if(!queued){queued=true;queueMicrotask(()=>{queued=false;mount()})}});observer.observe(document.body,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['title','placeholder','aria-label']});mount();
 })();
+

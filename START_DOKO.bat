@@ -16,7 +16,7 @@ if not errorlevel 1 (
     if not errorlevel 1 goto python
 )
 echo Python 3.11 or later is required. Download from https://www.python.org/downloads/
-echo Node.js and pip packages are not required.
+echo PostgreSQL and Python requirements are needed. See README.md.
 pause
 exit /b 1
 :portable
@@ -31,3 +31,4 @@ python app.py --open %*
 set "DOKO_EXIT=%errorlevel%"
 if not "%DOKO_EXIT%"=="0" pause
 exit /b %DOKO_EXIT%
+
