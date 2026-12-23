@@ -1,0 +1,50 @@
+// Run from the project root: node tests/test_workflow.js
+const assert=require('node:assert/strict');
+const W=require('../public/workflow.js');
+let seq=0;const c=()=>({id:'op-'+(++seq),date:new Date(1700000000000+seq*1000).toISOString()});
+const details=(version='v1',snapshot='old',kind='Договор')=>({versionId:version,snapshot,kind,initiator:'Test user'});
+function newDraft(id,category='Договор'){return {id,category}}
+for(const [category,target] of [['Договор','Oracle'],['Доверенность','BPM']]){
+ const d=newDraft(category,category);
+ W.submit(d,details(),'success',c());let id=d.transfer.externalId;
+ assert.equal(d.transfer.target,target);assert.equal(d.transfer.state,'success');
+ assert.throws(()=>W.submit(d,details(),'success',c()));
+ const info={...c(),target,externalId:id,reviewer:'Test reviewer',remarks:'Please revise'};
+ assert.throws(()=>W.receiveReturn([d],{...info,externalId:'other'}));
+ assert.throws(()=>W.receiveReturn([d],{...info,remarks:' '}));
+ assert.equal(W.receiveReturn([d],info).duplicate,false);
+ assert.equal(W.receiveReturn([d],info).duplicate,true);
+ assert.equal(d.transfer.state,'returned');assert.equal(d.transfer.returnInfo.remarks,'Please revise');
+ assert.equal(d.transfer.snapshot,'old');
+ W.submit(d,details('v2','fixed','new kind'),'failed',c());
+ assert.equal(d.transfer.state,'returned');assert.equal(d.transfer.externalId,id);
+ assert.equal(d.transfer.snapshot,'old');assert.equal(d.transfer.lastAttempt.state,'failed');
+ W.submit(d,details('v3','fixed again','new kind'),'unknown',c());
+ assert.equal(d.transfer.state,'unknown');assert.equal(d.transfer.externalId,id);
+ assert.throws(()=>W.submit(d,details(),'success',c()));
+ W.reconcile(d,false,c().date);assert.equal(d.transfer.state,'returned');
+ W.submit(d,details('v4','corrected','new kind'),'success',c());
+ assert.equal(d.transfer.state,'success');assert.equal(d.transfer.externalId,id);assert.equal(d.transfer.snapshot,'corrected');
+ assert.equal(d.transfer.kind,'new kind');assert.equal(d.transfer.versionId,'v4');assert.equal(d.transfer.repeat,true);
+ assert(d.transferHistory.some(e=>e.type==='return'&&e.id===info.id));
+ const second={...c(),target,externalId:id,reviewer:'Reviewer',remarks:'Second round'};
+ W.receiveReturn([d],second);W.submit(d,details('v5','next'),'unknown',c());W.reconcile(d,true,c().date);
+ assert.equal(d.transfer.externalId,id);assert.equal(d.transfer.versionId,'v5');
+}
+const first=newDraft('initial');W.submit(first,details(),'unknown',c());assert.equal(first.transfer.externalId,null);W.reconcile(first,true,c().date);assert(first.transfer.externalId);assert.equal(first.transfer.state,'success');
+const d=newDraft('print');
+let event=W.beginPrint(d,{...c(),versionId:'version-42',documentIndex:1,title:'Appendix',actor:'User',actorId:'u1'});
+assert.equal(event.state,'pending_confirmation');assert.equal(event.externalId,null);assert.equal(event.target,'Oracle');
+assert.throws(()=>W.sendPrintMark(d,event.id,'success',c().date));W.confirmPrint(d,event.id,false,c().date);
+assert.throws(()=>W.sendPrintMark(d,event.id,'success',c().date));assert.equal(event.markState,'not_sent');
+W.submit(d,details(),'success',c());
+event=W.beginPrint(d,{...c(),versionId:'version-43',documentIndex:0,title:'Contract',actor:'User',actorId:'u1'});
+assert.equal(event.externalId,d.transfer.externalId);assert.equal(event.draftId,d.id);
+W.confirmPrint(d,event.id,true,c().date);assert.throws(()=>W.confirmPrint(d,event.id,true,c().date));
+W.sendPrintMark(d,event.id,'failed',c().date);W.sendPrintMark(d,event.id,'unknown',c().date);
+assert.throws(()=>W.sendPrintMark(d,event.id,'success',c().date));
+W.reconcilePrint(d,event.id,false,c().date);W.sendPrintMark(d,event.id,'success',c().date);
+let attempts=event.attempts.length;W.sendPrintMark(d,event.id,'success',c().date);assert.equal(event.attempts.length,attempts);
+assert.equal(event.markState,'success');assert.equal(d.printEvents.length,2);
+assert.equal(JSON.parse(JSON.stringify(d)).printEvents[0].versionId,'version-43');
+console.log('Workflow tests OK: Oracle/BPM returns, resubmission, reconciliation, print confirmation and idempotency');

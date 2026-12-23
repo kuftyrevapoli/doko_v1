@@ -103,7 +103,7 @@ class APITests(unittest.TestCase):
     def test_identity_and_assets(self):
         self.assertEqual(self.call("GET","/api/me"),(200,{"authenticated":True,"storage":"PostgreSQL","id":"doko-loc"}))
         self.assertEqual(self.call("GET","/")[0],200)
-        for filename in ("app.js","upgrade.js","i18n.js","engine.js","translation.js","style.css"):
+        for filename in ("app.js","upgrade.js","i18n.js","engine.js","translation.js","workflow.js","style.css"):
             self.assertEqual(self.call("GET","/"+filename)[0],200)
         self.assertEqual(self.call("GET","/backend/server.py")[0],404)
         self.assertEqual(self.call("GET","/data/doko.sqlite")[0],404)
@@ -133,6 +133,19 @@ class APITests(unittest.TestCase):
         self.assertEqual(data["state"]["clauses"][0]["uses"],1)
         self.assertTrue(data["state"]["drafts"][0]["body"].endswith("Reusable clause"))
         self.assertEqual(data["state"]["templates"][0]["body"],template_body)
+    def test_return_and_print_record_persistence(self):
+        workspace = state()
+        draft = workspace["drafts"][0]
+        draft["transfer"] = {"target": "Oracle", "externalId": "Oracle-demo", "state": "returned",
+                             "returnInfo": {"id": "event-1", "remarks": "Исправить сумму"}}
+        draft["transferHistory"] = [{"type": "return", "id": "event-1"}]
+        draft["printEvents"] = [{"id": "print-1", "draftId": draft["id"], "state": "printed",
+                                 "markState": "success", "versionId": "v1"}]
+        self.assertEqual(self.call("PUT","/api/workspace",{"revision":0,"state":workspace}),(200,{"revision":1}))
+        self.stop()
+        self.start()
+        self.assertEqual(self.call("GET","/api/workspace"),(200,{"revision":1,"state":workspace}))
+
     def test_database_unavailable(self):
         with patch.object(self.server.store, "read", side_effect=psycopg.OperationalError("secret")):
             status, body = self.call("GET", "/api/workspace")

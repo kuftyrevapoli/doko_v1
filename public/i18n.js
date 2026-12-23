@@ -3,6 +3,36 @@
 const LANGS={ru:'Русский',en:'English',uz:'O‘zbekcha'};
 let language=localStorage.getItem('doko-ui-language')||'ru';if(!LANGS[language])language='ru';
 const rows=`
+На доработке|Returned for revision|Qayta ishlashda
+Повторно передать|Resubmit|Qayta yuborish
+Возврат на доработку (демо)|Return for revision (demo)|Qayta ishlashga qaytarish (demo)
+Вернуть на доработку|Return for revision|Qayta ishlashga qaytarish
+Замечания согласующего|Reviewer comments|Kelishuvchi izohlari
+Согласующий|Reviewer|Kelishuvchi
+Возврат документов (демо)|Document returns (demo)|Hujjatlarni qaytarish (demo)
+Имитировать возврат|Simulate return|Qaytarishni sinash
+Сверить результат|Reconcile result|Natijani tekshirish
+История передачи|Submission history|Yuborish tarixi
+Возврат на доработку|Returned for revision|Qayta ishlashga qaytarildi
+Повторная передача|Resubmission|Qayta yuborish
+Сверка передачи|Submission reconciliation|Yuborishni tekshirish
+Отметки о печати в Oracle (демо)|Oracle print records (demo)|Oracle chop etish belgilari (demo)
+История печати|Print history|Chop etish tarixi
+Печать|Print|Chop etish
+Подтверждение печати|Print confirmation|Chop etishni tasdiqlash
+Подтвердить печать|Confirm printing|Chop etishni tasdiqlash
+Не распечатан|Not printed|Chop etilmadi
+Печать не подтверждена|Printing not confirmed|Chop etish tasdiqlanmadi
+Ожидает подтверждения печати|Awaiting print confirmation|Chop etish tasdig‘i kutilmoqda
+Отметка создана (демо)|Record created (demo)|Belgi yaratildi (demo)
+Ошибка передачи отметки|Print record delivery failed|Belgi yuborishda xato
+Требуется сверка|Reconciliation required|Tekshirish talab etiladi
+Отметка не передана|Record not sent|Belgi yuborilmadi
+Сверить отметку|Reconcile print record|Chop etish belgisini tekshirish
+Повторить отметку|Retry print record|Belgini qayta yuborish
+Отметка Oracle|Oracle record|Oracle belgisi
+Кто распечатал|Printed by|Chop etgan foydalanuvchi
+Подтверждено|Confirmed at|Tasdiqlangan vaqt
 Запросить доступ в IDM|Request access in IDM|IDM orqali ruxsat so‘rash
 Выйти из Doko|Sign out of Doko|Doko tizimidan chiqish
 Вход через ADFS. Заявки на права оформляются в IDM. Роли в этом разделе используются только для демонстрации.|Sign in through ADFS and request access in IDM. Roles in this section are for demonstration only.|ADFS orqali kiring va IDM orqali ruxsat so‘rang. Bu bo‘limdagi rollar faqat namoyish uchun.

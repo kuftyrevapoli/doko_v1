@@ -30,7 +30,7 @@ def config():
 
 def main():
     settings = config()
-    parser = argparse.ArgumentParser(description="Doko 2.5.7 Python Local")
+    parser = argparse.ArgumentParser(description="Doko 2.5.8 Python Local")
     parser.add_argument("--port", type=int, default=settings.get("PORT", "4173"))
     parser.add_argument("--open", action="store_true", help="Open the browser")
     args = parser.parse_args()
@@ -54,7 +54,7 @@ def main():
         print("Could not start Doko. Check the port and close any existing Doko process.")
         print("Try: python app.py --port 4174 --open")
         return 1
-    print(f"\nDoko 2.5.7 Python Local: {server.origin}")
+    print(f"\nDoko 2.5.8 Python Local: {server.origin}")
     print("Database: PostgreSQL")
     print("Keep this window open. Press Ctrl+C to stop.\n", flush=True)
     if args.open:

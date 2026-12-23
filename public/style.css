@@ -175,3 +175,12 @@ body.studio-open{overflow:hidden}
 .formula-source-list{display:flex;flex-wrap:wrap;gap:6px}.formula-key{display:flex;align-items:center;gap:6px;text-align:left}.formula-key code{background:#e4f1ee;color:#155f54}
 .formula-result{padding:10px;border-radius:7px;background:#f3f7f7;display:flex;flex-direction:column;gap:4px}.formula-result-value{font-weight:700;color:#126f62;font-size:17px}.formula-result-error{color:#b83c3c}
 .formula-field-status{display:block;color:#a45e13}.formula-field-status:empty{display:none}.formula-edit{margin-top:5px}
+
+
+/* Returned drafts and print records in the document workspace. */
+.workflow-panel{background:#fff;border-bottom:1px solid #dbe2ea;padding:10px 16px;max-height:230px;overflow:auto;flex-shrink:0;font-size:13px}
+.workflow-row{display:flex;align-items:center;gap:9px;flex-wrap:wrap;padding:4px 0}
+.workflow-row>span[data-no-i18n]{font-family:monospace;font-size:11px;overflow-wrap:anywhere}
+.workflow-remarks{border-left:3px solid #b87924;background:#fff9ed;border-radius:4px;padding:8px 12px;margin:5px 0;overflow-wrap:anywhere}
+.workflow-panel .list-row{padding:6px 0}
+.workflow-panel .button-row{flex-wrap:wrap}

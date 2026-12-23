@@ -13,7 +13,7 @@ from .engine import EngineError, missing, render
 ROOT = Path(__file__).resolve().parents[1]
 TYPES = {"/index.html":"text/html", "/style.css":"text/css",
          **{"/" + name + ".js": "application/javascript"
-            for name in ("app", "engine", "i18n", "translation", "upgrade")}}
+            for name in ("app", "engine", "i18n", "translation", "upgrade", "workflow")}}
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
        "img-src 'self' data: blob:; connect-src 'self'; font-src 'self'; "
        "frame-ancestors 'self' https://chatgpt.com; object-src 'none'; base-uri 'none'")
@@ -57,7 +57,7 @@ class DokoServer(ThreadingHTTPServer):
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "Doko/2.5.7"
+    server_version = "Doko/2.5.8"
     sys_version = ""
 
     def setup(self):
