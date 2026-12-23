@@ -184,3 +184,6 @@ body.studio-open{overflow:hidden}
 .workflow-remarks{border-left:3px solid #b87924;background:#fff9ed;border-radius:4px;padding:8px 12px;margin:5px 0;overflow-wrap:anywhere}
 .workflow-panel .list-row{padding:6px 0}
 .workflow-panel .button-row{flex-wrap:wrap}
+
+.approval-seal code{display:block;overflow-wrap:anywhere;font-size:11px}
+.approval-seal{border-left-color:#198364;background:#edf9f4}

@@ -6,6 +6,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 from pathlib import Path
 from .access import Access
+from .approval import ApprovalError, verify as verify_approval
 from .storage import OWNER, MAX, MAX_REVISION, WorkspaceStore, dumps, valid_state
 from .translation import ApiError, Translation
 from .engine import EngineError, missing, render
@@ -57,7 +58,7 @@ class DokoServer(ThreadingHTTPServer):
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "Doko/2.5.8"
+    server_version = "Doko/2.5.9"
     sys_version = ""
 
     def setup(self):
@@ -160,6 +161,22 @@ class Handler(BaseHTTPRequestHandler):
             if not ok:
                 raise ApiError(409, "Данные изменились в другом сеансе", revision=current)
             self.json(200, {"revision": current})
+        elif (path, method) == ("/api/approval", "POST"):
+            b = self.payload()
+            try:
+                ok, result = store.approval(b.get("revision"), b, self.owner)
+            except OverflowError:
+                raise ApiError(413, "Превышен лимит рабочего пространства") from None
+            if not ok:
+                raise ApiError(409, "Данные изменились в другом сеансе", revision=result["revision"])
+            self.json(200, result)
+        elif (path, method) == ("/api/approval/verify", "POST"):
+            b = self.payload()
+            state = store.read(self.owner)["state"] or {}
+            drafts = [d for d in state.get("drafts", []) if isinstance(d, dict) and d.get("id") == b.get("draftId")]
+            if len(drafts) != 1 or not drafts[0].get("approval"):
+                raise ApiError(404, "Согласованная редакция не найдена")
+            self.json(200, {"valid": verify_approval(drafts[0]), "checksum": drafts[0]["approval"].get("checksum")})
         elif (path, method) == ("/api/generate", "POST"):
             self.json(200, generate(store.read(self.owner)["state"], self.payload()))
         elif (path, method) == ("/api/translation/status", "GET"):
@@ -177,6 +194,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.dispatch()
             except ApiError as e:
                 self.json(e.status, e.payload)
+            except ApprovalError as e:
+                self.json(e.status, {"error": str(e)})
             except (psycopg.OperationalError, psycopg.InterfaceError, psycopg.errors.QueryCanceled, psycopg.errors.LockNotAvailable):
                 logging.error("Doko PostgreSQL unavailable")
                 self.json(503, {"error": "Хранилище временно недоступно; повторите попытку позже"})

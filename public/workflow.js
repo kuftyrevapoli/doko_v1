@@ -4,7 +4,7 @@ const DokoWorkflow=(()=>{
   function requireOutcome(outcome){if(!outcomes.includes(outcome))throw Error('Некорректный результат операции')}
   function history(d,event){(d.transferHistory??=[]).unshift(event)}
   function transferKind(d){return d.transfer?.target|| (d.category==='Доверенность'?'BPM':'Oracle')}
-  function canSubmit(d){return !d.deleted&&!['success','unknown'].includes(d.transfer?.state)}
+  function canSubmit(d){return !d.deleted&&!d.approval&&!['success','unknown','completed'].includes(d.transfer?.state)}
   function accepted(d,attempt){d.transfer={...attempt,state:'success',externalId:attempt.externalId,returnInfo:d.transfer?.returnInfo||null,lastAttempt:{id:attempt.id,state:'success',date:attempt.date},pending:null}}
   function submit(d,details,outcome,context){
     requireOutcome(outcome);
@@ -15,8 +15,10 @@ const DokoWorkflow=(()=>{
     if(!initiator||!kind||!details.versionId)throw Error('Заполните атрибуты и сохраните версию');
     const attempt={id:context.id,date:context.date,target,externalId:prior.externalId||target+'-'+context.id,
       versionId:details.versionId,snapshot:details.snapshot,initiator,kind,repeat:retry,
+      ...(details.edition?.id===details.versionId?{edition:structuredClone(details.edition)}:{}),
       returnId:retry?prior.returnInfo?.id:null};
-    history(d,{type:'submission',...attempt,state:outcome,externalId:retry||outcome==='success'?attempt.externalId:null});
+    const {edition,...historyAttempt}=attempt;
+    history(d,{type:'submission',...historyAttempt,state:outcome,externalId:retry||outcome==='success'?attempt.externalId:null});
     if(outcome==='success')accepted(d,attempt);
     else if(outcome==='unknown')d.transfer={...prior,target,state:'unknown',date:context.date,externalId:retry?prior.externalId:null,pending:attempt,lastAttempt:{id:context.id,state:outcome,date:context.date}};
     else if(retry)d.transfer={...prior,state:'returned',lastAttempt:{id:context.id,state:outcome,date:context.date}};

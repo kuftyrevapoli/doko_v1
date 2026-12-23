@@ -3,6 +3,23 @@
 const LANGS={ru:'Русский',en:'English',uz:'O‘zbekcha'};
 let language=localStorage.getItem('doko-ui-language')||'ru';if(!LANGS[language])language='ru';
 const rows=`
+Завершен|Completed|Yakunlandi
+Завершенные|Completed|Yakunlangan
+Завершение согласования (демо)|Complete approval (demo)|Kelishuvni yakunlash (demo)
+Имитировать согласование|Simulate approval|Kelishuvni sinash
+Завершить согласование|Complete approval|Kelishuvni yakunlash
+Номер согласованного документа|Approved document number|Kelishilgan hujjat raqami
+Защищенная редакция|Protected revision|Himoyalangan tahrir
+Согласование завершено|Approval completed|Kelishuv yakunlandi
+Передача на подписание|Delivery for signing|Imzolash uchun yuborish
+Передан на подписание (демо)|Sent for signing (demo)|Imzolashga yuborildi (demo)
+Ошибка передачи на подписание|Signing delivery failed|Imzolashga yuborishda xato
+Результат передачи на подписание неизвестен|Signing delivery status unknown|Imzolashga yuborish natijasi noma’lum
+Повторить передачу|Retry submission|Qayta yuborish
+Сверить передачу|Reconcile submission|Yuborishni tekshirish
+Проверить целостность|Verify integrity|Butunlikni tekshirish
+Целостность согласованной редакции подтверждена|Approved revision integrity verified|Kelishilgan tahrir butunligi tasdiqlandi
+Редактирование заблокировано. Подписание выполняется во внешней системе.|Editing is locked. Signing takes place in the external system.|Tahrirlash bloklangan. Imzolash tashqi tizimda amalga oshiriladi.
 На доработке|Returned for revision|Qayta ishlashda
 Повторно передать|Resubmit|Qayta yuborish
 Возврат на доработку (демо)|Return for revision (demo)|Qayta ishlashga qaytarish (demo)

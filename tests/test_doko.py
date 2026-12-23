@@ -146,6 +146,89 @@ class APITests(unittest.TestCase):
         self.start()
         self.assertEqual(self.call("GET","/api/workspace"),(200,{"revision":1,"state":workspace}))
 
+    def _submitted_workspace(self, target="Oracle", *, outcome="success", legacy=False):
+        workspace = state()
+        workspace["role"] = "Администратор"
+        workspace["settings"] = {"notice": True}
+        workspace["users"] = [{"id": "u1", "name": "Test User", "role": "Пользователь", "active": True}]
+        draft = workspace["drafts"][0]
+        version = {"id": "v1", "title": "Submitted", "body": "Approved text",
+                   "fields": [], "answers": {}, "packages": [], "translations": {}}
+        draft.update({"title": "Later local edit", "body": "Unsent text", "category": "Договор",
+                      "ownerId": "u1", "author": "Test User", "fields": [], "answers": {},
+                      "versions": [version], "transfer": {"state": outcome, "target": target,
+                      "externalId": target+"-project", "versionId": "v1", "snapshot": "Approved text"}})
+        if not legacy:
+            draft["transfer"]["edition"] = version
+        request = {"revision": 1, "action": "complete", "draftId": draft["id"], "target": target,
+                   "externalId": target+"-project", "versionId": "v1", "eventId": "approval-1",
+                   "number": "2026-001", "outcome": "success"}
+        return workspace, request
+
+    def test_approval_seals_transmitted_revision_and_locks_writes(self):
+        workspace, request = self._submitted_workspace()
+        self.assertEqual(self.call("PUT","/api/workspace",{"revision":0,"state":workspace})[0],200)
+        status,result = self.call("POST","/api/approval",request)
+        self.assertEqual(status,200,result)
+        d = result["state"]["drafts"][0]
+        self.assertEqual(d["body"],"Approved text")
+        self.assertEqual(d["transfer"]["state"],"completed")
+        self.assertEqual(d["approval"]["protected"]["number"],"2026-001")
+        self.assertEqual(d["approval"]["protected"]["versionId"],"v1")
+        self.assertEqual(d["approval"]["signingState"],"success")
+        self.assertEqual(len(d["approval"]["checksum"]),64)
+        self.assertTrue(any(v.get("localBeforeApproval") and v["body"]=="Unsent text" for v in d["versions"]))
+        self.assertEqual(result["state"]["notices"][0]["recipientId"],"u1")
+        self.assertTrue(self.call("POST","/api/approval/verify",{"draftId":d["id"]})[1]["valid"])
+        import copy
+        for mutation in (lambda x:x["drafts"][0].update(body="tampered"),
+                         lambda x:x["drafts"][0].update(approval=None),
+                         lambda x:x["drafts"].clear(),
+                         lambda x:x["drafts"][0]["approval"].update(checksum="fake")):
+            changed=copy.deepcopy(result["state"]);mutation(changed)
+            self.assertEqual(self.call("PUT","/api/workspace",{"revision":2,"state":changed})[0],423)
+        result["state"]["drafts"][0]["printEvents"]=[{"id":"print-1","versionId":"v1"}]
+        self.assertEqual(self.call("PUT","/api/workspace",{"revision":2,"state":result["state"]})[0],200)
+        self.stop();self.start()
+        self.assertTrue(self.call("POST","/api/approval/verify",{"draftId":d["id"]})[1]["valid"])
+
+    def test_approval_signing_retry_and_unknown_reconciliation(self):
+        workspace, request=self._submitted_workspace("BPM",legacy=True)
+        self.assertEqual(self.call("PUT","/api/workspace",{"revision":0,"state":workspace})[0],200)
+        request["outcome"]="failed"
+        status,result=self.call("POST","/api/approval",request)
+        self.assertEqual(status,200,result)
+        approval=result["state"]["drafts"][0]["approval"];checksum=approval["checksum"]
+        self.assertEqual(approval["signingState"],"failed")
+        self.assertEqual(self.call("POST","/api/approval",request)[0],409)
+        retry={**request,"action":"retry","revision":2,"outcome":"unknown"}
+        status,result=self.call("POST","/api/approval",retry);self.assertEqual(status,200,result)
+        self.assertEqual(result["state"]["drafts"][0]["approval"]["signingState"],"unknown")
+        self.assertEqual(self.call("POST","/api/approval",{**retry,"revision":3})[0],422)
+        status,result=self.call("POST","/api/approval",{**retry,"revision":3,"action":"reconcile","outcome":"success"})
+        self.assertEqual(status,200,result)
+        approval=result["state"]["drafts"][0]["approval"]
+        self.assertEqual(approval["checksum"],checksum)
+        self.assertEqual(approval["signingState"],"success")
+        self.assertEqual(len(approval["attempts"]),3)
+        self.assertEqual(self.call("POST","/api/approval",{**retry,"revision":4})[0],422)
+
+    def test_approval_rejects_wrong_project_and_missing_transmitted_revision(self):
+        workspace, request=self._submitted_workspace(legacy=True)
+        workspace["drafts"][0]["versions"]=[]
+        self.assertEqual(self.call("PUT","/api/workspace",{"revision":0,"state":workspace})[0],200)
+        self.assertEqual(self.call("POST","/api/approval",{**request,"externalId":"wrong"})[0],422)
+        self.assertEqual(self.call("POST","/api/approval",request)[0],422)
+        self.assertEqual(self.call("GET","/api/workspace")[1]["revision"],1)
+
+    def test_client_cannot_create_approval_or_complete_as_user(self):
+        workspace, request=self._submitted_workspace()
+        workspace["role"]="Пользователь"
+        self.assertEqual(self.call("PUT","/api/workspace",{"revision":0,"state":workspace})[0],200)
+        self.assertEqual(self.call("POST","/api/approval",request)[0],403)
+        workspace["drafts"][0]["approval"]={"checksum":"fake"}
+        self.assertEqual(self.call("PUT","/api/workspace",{"revision":1,"state":workspace})[0],403)
+
     def test_database_unavailable(self):
         with patch.object(self.server.store, "read", side_effect=psycopg.OperationalError("secret")):
             status, body = self.call("GET", "/api/workspace")
